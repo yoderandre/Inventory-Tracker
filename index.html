@@ -358,26 +358,33 @@
       document.getElementById("scannerContainer").classList.add("hidden");
     }
 
-    window.handleInventoryResponse = function(result) {
-      const container = document.getElementById('inventoryList');
-      if (result && result.status === "success" && result.data) {
-        latestInventoryMap.clear();
+window.handleInventoryResponse = function(result) {
+  const container = document.getElementById('inventoryList');
+  if (result && result.status === "success" && result.data) {
+    latestInventoryMap.clear();
 
-        result.data.forEach(row => {
-          latestInventoryMap.set(String(row.itemId), {
-            itemId: row.itemId,
-            location: row.location,
-            operator: row.operator,
-            timestamp: row.timestamp,
-            photoUrl: row.photoUrl || ""
-          });
-        });
+    // Sort oldest-to-newest so the latest timestamp wins per item ID
+    const sortedRows = [...result.data].sort((a, b) => {
+      const timeA = new Date(a.timestamp).getTime() || 0;
+      const timeB = new Date(b.timestamp).getTime() || 0;
+      return timeA - timeB;
+    });
 
-        renderInventoryList(Array.from(latestInventoryMap.values()));
-      } else {
-        container.innerHTML = `<div class="text-center py-8 text-rose-400 text-sm">Failed to load inventory records.</div>`;
-      }
-    };
+    sortedRows.forEach(row => {
+      latestInventoryMap.set(String(row.itemId), {
+        itemId: row.itemId,
+        location: row.location,
+        operator: row.operator,
+        timestamp: row.timestamp,
+        photoUrl: row.photoUrl || ""
+      });
+    });
+
+    renderInventoryList(Array.from(latestInventoryMap.values()));
+  } else {
+    container.innerHTML = `<div class="text-center py-8 text-rose-400 text-sm">Failed to load inventory records.</div>`;
+  }
+};
 
     function fetchLatestInventory() {
       const container = document.getElementById('inventoryList');
