@@ -141,23 +141,26 @@
           <input type="text" id="operator" required placeholder="Enter operator name or ID" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition">
         </div>
 
-        <!-- Optional Photo Attachment -->
+        <!-- Multiple Photo Attachments -->
         <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1.5">Item Photo <span class="text-slate-500 font-normal">(Optional)</span></label>
-          <input type="file" id="photoInput" accept="image/*" capture="environment" onchange="handlePhotoSelect(event)" class="hidden">
-          
-          <button type="button" id="attachPhotoBtn" onclick="document.getElementById('photoInput').click()" class="w-full bg-slate-900 hover:bg-slate-900/70 border border-dashed border-slate-600 rounded-xl p-3 text-xs text-slate-300 flex items-center justify-center gap-2 transition">
-            <i data-lucide="camera" class="w-4 h-4 text-indigo-400"></i>
-            <span>Take or Attach Photo</span>
-          </button>
-
-          <!-- Image Preview Container -->
-          <div id="photoPreviewContainer" class="hidden relative mt-2 rounded-xl overflow-hidden border border-slate-700 bg-slate-950">
-            <img id="photoPreview" src="" alt="Preview" class="w-full h-36 object-cover">
-            <button type="button" onclick="clearPhoto()" class="absolute top-2 right-2 bg-rose-600/90 hover:bg-rose-600 text-white p-1.5 rounded-lg text-xs shadow flex items-center gap-1">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Remove
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-300">
+              Item Photos <span class="text-slate-500 font-normal">(Optional, multiple allowed)</span>
+            </label>
+            <button type="button" id="clearAllPhotosBtn" onclick="clearAllPhotos()" class="hidden text-xs text-rose-400 hover:text-rose-300">
+              Clear All
             </button>
           </div>
+
+          <input type="file" id="photoInput" accept="image/*" capture="environment" multiple onchange="handlePhotoSelect(event)" class="hidden">
+
+          <button type="button" id="attachPhotoBtn" onclick="document.getElementById('photoInput').click()" class="w-full bg-slate-900 hover:bg-slate-900/70 border border-dashed border-slate-600 rounded-xl p-3 text-xs text-slate-300 flex items-center justify-center gap-2 transition">
+            <i data-lucide="camera" class="w-4 h-4 text-indigo-400"></i>
+            <span>Take or Attach Photos</span>
+          </button>
+
+          <!-- Multi-Photo Preview Grid -->
+          <div id="photoPreviewGrid" class="hidden grid grid-cols-3 gap-2 mt-2"></div>
         </div>
 
         <button type="submit" id="submitBtn" class="w-full mt-4 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white py-3 px-4 rounded-xl font-semibold text-sm transition shadow-lg shadow-indigo-600/25 flex items-center justify-center space-x-2 border border-indigo-500/30 disabled:opacity-50">
@@ -217,7 +220,7 @@
     let html5QrCode = null;
     let nfcReader = null;
     let latestInventoryMap = new Map();
-    let compressedPhotoBase64 = "";
+    let compressedPhotos = [];
 
     function safeInitIcons() {
       if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -266,50 +269,94 @@
       safeInitIcons();
     }
 
-    // Compress and preview selected photo
-   function handlePhotoSelect(event) {
-  const file = event.target.files[0];
-  if (!file) return;
+    function compressImageFile(file, maxWidth = 640, quality = 0.55) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          const img = new Image();
+          img.onload = function() {
+            const canvas = document.createElement('canvas');
+            let width = img.width;
+            let height = img.height;
 
-  const reader = new FileReader();
-  reader.onload = function(e) {
-    const img = new Image();
-    img.onload = function() {
-      const canvas = document.createElement('canvas');
-      const MAX_WIDTH = 640; // Smaller width keeps base64 payload lightweight
-      let width = img.width;
-      let height = img.height;
+            if (width > maxWidth) {
+              height *= maxWidth / width;
+              width = maxWidth;
+            }
 
-      if (width > MAX_WIDTH) {
-        height *= MAX_WIDTH / width;
-        width = MAX_WIDTH;
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            resolve({
+              base64: dataUrl.split(',')[1],
+              mimeType: 'image/jpeg',
+              previewUrl: dataUrl
+            });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handlePhotoSelect(event) {
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
+
+      try {
+        for (const file of files) {
+          const compressed = await compressImageFile(file, 640, 0.55);
+          compressedPhotos.push(compressed);
+        }
+        renderPhotoPreviewGrid();
+      } catch (err) {
+        console.error("Photo compression error:", err);
+        showAlert("Photo Error", "Could not process one or more selected photos.", "error");
+      } finally {
+        event.target.value = "";
+      }
+    }
+
+    function renderPhotoPreviewGrid() {
+      const grid = document.getElementById('photoPreviewGrid');
+      const clearAllBtn = document.getElementById('clearAllPhotosBtn');
+
+      if (compressedPhotos.length === 0) {
+        grid.innerHTML = "";
+        grid.classList.add('hidden');
+        clearAllBtn.classList.add('hidden');
+        return;
       }
 
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
+      grid.classList.remove('hidden');
+      clearAllBtn.classList.remove('hidden');
 
-      // 0.55 quality significantly shrinks base64 string size while keeping labels/items readable
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
-      compressedPhotoBase64 = dataUrl.split(',')[1];
+      grid.innerHTML = compressedPhotos.map((photo, idx) => `
+        <div class="relative rounded-xl overflow-hidden border border-slate-700 bg-slate-950 aspect-square">
+          <img src="${photo.previewUrl}" alt="Photo ${idx + 1}" class="w-full h-full object-cover">
+          <button type="button" onclick="removePhotoAt(${idx})" class="absolute top-1 right-1 bg-rose-600/90 hover:bg-rose-600 text-white p-1 rounded-md shadow" title="Remove photo">
+            <i data-lucide="x" class="w-3 h-3"></i>
+          </button>
+        </div>
+      `).join('');
 
-      document.getElementById('photoPreview').src = dataUrl;
-      document.getElementById('photoPreviewContainer').classList.remove('hidden');
-      document.getElementById('attachPhotoBtn').classList.add('hidden');
       safeInitIcons();
-    };
-    img.src = e.target.result;
-  };
-  reader.readAsDataURL(file);
-}
+    }
 
-    function clearPhoto() {
-      compressedPhotoBase64 = "";
+    function removePhotoAt(index) {
+      compressedPhotos.splice(index, 1);
+      renderPhotoPreviewGrid();
+    }
+
+    function clearAllPhotos() {
+      compressedPhotos = [];
       document.getElementById('photoInput').value = "";
-      document.getElementById('photoPreview').src = "";
-      document.getElementById('photoPreviewContainer').classList.add('hidden');
-      document.getElementById('attachPhotoBtn').classList.remove('hidden');
+      renderPhotoPreviewGrid();
     }
 
     async function startCameraScanner() {
@@ -358,33 +405,32 @@
       document.getElementById("scannerContainer").classList.add("hidden");
     }
 
-window.handleInventoryResponse = function(result) {
-  const container = document.getElementById('inventoryList');
-  if (result && result.status === "success" && result.data) {
-    latestInventoryMap.clear();
+    window.handleInventoryResponse = function(result) {
+      const container = document.getElementById('inventoryList');
+      if (result && result.status === "success" && result.data) {
+        latestInventoryMap.clear();
 
-    // Sort oldest-to-newest so the latest timestamp wins per item ID
-    const sortedRows = [...result.data].sort((a, b) => {
-      const timeA = new Date(a.timestamp).getTime() || 0;
-      const timeB = new Date(b.timestamp).getTime() || 0;
-      return timeA - timeB;
-    });
+        const sortedRows = [...result.data].sort((a, b) => {
+          const timeA = new Date(a.timestamp).getTime() || 0;
+          const timeB = new Date(b.timestamp).getTime() || 0;
+          return timeA - timeB;
+        });
 
-    sortedRows.forEach(row => {
-      latestInventoryMap.set(String(row.itemId), {
-        itemId: row.itemId,
-        location: row.location,
-        operator: row.operator,
-        timestamp: row.timestamp,
-        photoUrl: row.photoUrl || ""
-      });
-    });
+        sortedRows.forEach(row => {
+          latestInventoryMap.set(String(row.itemId), {
+            itemId: row.itemId,
+            location: row.location,
+            operator: row.operator,
+            timestamp: row.timestamp,
+            photoUrl: row.photoUrl || ""
+          });
+        });
 
-    renderInventoryList(Array.from(latestInventoryMap.values()));
-  } else {
-    container.innerHTML = `<div class="text-center py-8 text-rose-400 text-sm">Failed to load inventory records.</div>`;
-  }
-};
+        renderInventoryList(Array.from(latestInventoryMap.values()));
+      } else {
+        container.innerHTML = `<div class="text-center py-8 text-rose-400 text-sm">Failed to load inventory records.</div>`;
+      }
+    };
 
     function fetchLatestInventory() {
       const container = document.getElementById('inventoryList');
@@ -403,6 +449,14 @@ window.handleInventoryResponse = function(result) {
       document.body.appendChild(script);
     }
 
+    function parsePhotoUrls(rawPhotoField) {
+      if (!rawPhotoField) return [];
+      return String(rawPhotoField)
+        .split(/\r?\n|\s*\|\s*/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
     function renderInventoryList(items) {
       const container = document.getElementById('inventoryList');
 
@@ -411,31 +465,38 @@ window.handleInventoryResponse = function(result) {
         return;
       }
 
-      container.innerHTML = items.reverse().map(item => `
-        <div class="bg-slate-800 border border-slate-700/80 rounded-xl p-3.5 shadow-md flex flex-col space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-sm text-indigo-300 font-mono">ID: ${item.itemId}</span>
-            <span class="text-[10px] text-slate-400 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">${formatDate(item.timestamp)}</span>
-          </div>
-          <div class="flex items-center justify-between text-xs">
-            <div class="flex items-center text-emerald-400 font-medium gap-1">
-              <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
-              <span>${item.location}</span>
-            </div>
-            <div class="text-slate-400 flex items-center gap-1">
-              <i data-lucide="user" class="w-3 h-3"></i>
-              <span>${item.operator}</span>
-            </div>
-          </div>
-          ${item.photoUrl ? `
-            <div class="pt-1 border-t border-slate-700/60 flex justify-end">
-              <a href="${item.photoUrl}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
-                <i data-lucide="image" class="w-3.5 h-3.5"></i> View Attached Photo
+      container.innerHTML = items.reverse().map(item => {
+        const urls = parsePhotoUrls(item.photoUrl);
+        const linksHtml = urls.length > 0 ? `
+          <div class="pt-1.5 border-t border-slate-700/60 flex flex-wrap gap-3 justify-end">
+            ${urls.map((url, i) => `
+              <a href="${url}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 flex items-center gap-1">
+                <i data-lucide="image" class="w-3.5 h-3.5"></i> Photo ${urls.length > 1 ? i + 1 : ''}
               </a>
+            `).join('')}
+          </div>
+        ` : '';
+
+        return `
+          <div class="bg-slate-800 border border-slate-700/80 rounded-xl p-3.5 shadow-md flex flex-col space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-sm text-indigo-300 font-mono">ID: ${item.itemId}</span>
+              <span class="text-[10px] text-slate-400 px-2 py-0.5 rounded bg-slate-900 border border-slate-700">${formatDate(item.timestamp)}</span>
             </div>
-          ` : ''}
-        </div>
-      `).join('');
+            <div class="flex items-center justify-between text-xs">
+              <div class="flex items-center text-emerald-400 font-medium gap-1">
+                <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                <span>${item.location}</span>
+              </div>
+              <div class="text-slate-400 flex items-center gap-1">
+                <i data-lucide="user" class="w-3 h-3"></i>
+                <span>${item.operator}</span>
+              </div>
+            </div>
+            ${linksHtml}
+          </div>
+        `;
+      }).join('');
 
       safeInitIcons();
     }
@@ -581,16 +642,19 @@ window.handleInventoryResponse = function(result) {
         return;
       }
 
+      const photoCount = compressedPhotos.length;
       submitBtn.disabled = true;
-      submitBtn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> <span>${compressedPhotoBase64 ? 'Uploading Photo & Saving...' : 'Saving...'}</span>`;
+      submitBtn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> <span>${photoCount > 0 ? `Uploading ${photoCount} Photo${photoCount > 1 ? 's' : ''} & Saving...` : 'Saving...'}</span>`;
       safeInitIcons();
 
       const payload = JSON.stringify({
         itemId,
         location,
         operator,
-        photoBase64: compressedPhotoBase64,
-        photoMimeType: "image/jpeg"
+        photos: compressedPhotos.map(p => ({
+          base64: p.base64,
+          mimeType: p.mimeType
+        }))
       });
 
       try {
@@ -603,7 +667,7 @@ window.handleInventoryResponse = function(result) {
 
         showAlert("Success", `Inventory item <strong>${itemId}</strong> saved to Google Sheet!`, "success");
         document.getElementById("itemId").value = "";
-        clearPhoto();
+        clearAllPhotos();
       } catch (err) {
         showAlert("Submission Error", "Failed to communicate with Google Sheet endpoint.", "error");
       } finally {
